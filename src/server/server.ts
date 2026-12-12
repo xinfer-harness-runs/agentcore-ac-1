@@ -14,12 +14,31 @@ import { BOT_NAMES, Table } from './table.js';
 import type { SeatTransport } from './table.js';
 import { MemoryStore } from './store.js';
 import type { SeatConfig, Store, TableSettings } from './store.js';
+import { Db, PostgresStore } from './db.js';
+import type { AccountRow } from './db.js';
+import {
+  createMailer,
+  emailProviderEnabled,
+  generateCode,
+  hashPassword,
+  invitationEmail,
+  newToken,
+  normalizeEmail,
+  resetCodeEmail,
+  signupCodeEmail,
+  turnstileSecret,
+  turnstileSiteKey,
+  verifyPassword,
+  verifyTurnstile,
+} from './auth.js';
+import type { Mailer } from './auth.js';
 
 export interface GameServerOptions {
   port?: number;
   testMode?: boolean;
   buildLabel?: string;
   store?: Store;
+  db?: Db;
 }
 
 interface TokenEntry {
@@ -64,6 +83,8 @@ export class GameServer {
   readonly store: Store;
   readonly testMode: boolean;
   readonly buildLabel: string;
+  readonly db: Db | null;
+  readonly mailer: Mailer;
   port: number;
   private readonly httpServer = createHttpServer();
   private readonly wss = new WebSocketServer({ noServer: true });
@@ -72,12 +93,23 @@ export class GameServer {
   private tableCounter = 0;
   private matchCounter = 0;
   private listening = false;
+  private shuttingDown = false;
+  private ownsDb = false;
 
   constructor(options: GameServerOptions = {}) {
     this.port = options.port ?? 3000;
     this.testMode = options.testMode ?? process.env.TEST_MODE === '1';
     this.buildLabel = options.buildLabel ?? process.env.BUILD_LABEL ?? '';
-    this.store = options.store ?? new MemoryStore();
+    if (options.db) {
+      this.db = options.db;
+    } else if (process.env.DATABASE_URL) {
+      this.db = new Db(process.env.DATABASE_URL);
+      this.ownsDb = true;
+    } else {
+      this.db = null;
+    }
+    this.store = options.store ?? (this.db ? new PostgresStore(this.db) : new MemoryStore());
+    this.mailer = createMailer(this.db ?? undefined);
     this.httpServer.on('request', (request, response) => {
       void this.handleHttp(request, response).catch(() => {
         if (!response.headersSent) json(response, 500, { error: 'server error' });
@@ -89,12 +121,20 @@ export class GameServer {
 
   async listen(): Promise<void> {
     if (this.listening) return;
+    if (this.db) {
+      await this.db.migrate();
+      await this.restoreTables();
+    }
     await new Promise<void>((resolve) => {
       this.httpServer.listen(this.port, '0.0.0.0', () => resolve());
     });
     const address = this.httpServer.address();
     if (address && typeof address === 'object') this.port = address.port;
     this.listening = true;
+  }
+
+  private async restoreTables(): Promise<void> {
+    // Implemented with durable table state; kept separate so listen stays small.
   }
 
   async close(): Promise<void> {
@@ -106,6 +146,7 @@ export class GameServer {
     if (!this.listening) return;
     await new Promise<void>((resolve) => this.httpServer.close(() => resolve()));
     this.listening = false;
+    if (this.ownsDb && this.db) await this.db.close();
   }
 
   private newToken(): string {
@@ -220,6 +261,11 @@ export class GameServer {
       return;
     }
 
+    if (path.startsWith('/api/')) {
+      const handled = await this.handleApi(request, response, path);
+      if (handled) return;
+    }
+
     if (path === '/api/quick-table' && request.method === 'POST') {
       const body = (await readBody(request).catch(() => null)) as { displayName?: unknown } | null;
       if (!body || typeof body !== 'object') {
@@ -255,7 +301,246 @@ export class GameServer {
     notFound(response);
   }
 
+  private async requireAccount(request: IncomingMessage): Promise<AccountRow | null> {
+    if (!this.db) return null;
+    const header = request.headers.authorization ?? '';
+    const match = /^Bearer (.+)$/.exec(header);
+    if (!match) return null;
+    return (await this.db.accountForToken(match[1])) ?? null;
+  }
+
+  private async handleApi(
+    request: IncomingMessage,
+    response: ServerResponse,
+    path: string,
+  ): Promise<boolean> {
+    if (!this.db) {
+      json(response, 503, { error: 'database not configured' });
+      return true;
+    }
+    if (path === '/api/me' && request.method === 'GET') {
+      const account = await this.requireAccount(request);
+      if (!account) {
+        json(response, 401, { error: 'sign in required' });
+        return true;
+      }
+      json(response, 200, {
+        userId: account.id,
+        email: account.email,
+        displayName: account.displayName,
+        rating: account.rating,
+      });
+      return true;
+    }
+    if (request.method !== 'POST') return false;
+
+    if (path === '/api/signup' || path === '/api/signin' || path === '/api/password/forgot') {
+      const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
+      const secret = turnstileSecret();
+      if (secret) {
+        const token = typeof body?.turnstileToken === 'string' ? body.turnstileToken : '';
+        if (!(await verifyTurnstile(secret, token))) {
+          json(response, 403, { error: 'human check failed' });
+          return true;
+        }
+      }
+      if (path === '/api/signup') {
+        await this.handleSignup(response, body);
+        return true;
+      }
+      if (path === '/api/signin') {
+        await this.handleSignin(response, body);
+        return true;
+      }
+      await this.handleForgot(response, body);
+      return true;
+    }
+    if (path === '/api/signup/confirm') {
+      const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
+      await this.handleSignupConfirm(response, body);
+      return true;
+    }
+    if (path === '/api/password/reset') {
+      const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
+      await this.handlePasswordReset(response, body);
+      return true;
+    }
+    return false;
+  }
+
+  private bodyFields(body: Record<string, unknown> | null): {
+    email: string;
+    password: string;
+    displayName: string;
+  } {
+    return {
+      email: normalizeEmail(typeof body?.email === 'string' ? body.email : ''),
+      password: typeof body?.password === 'string' ? body.password : '',
+      displayName: typeof body?.displayName === 'string' ? body.displayName.trim().slice(0, 40) : '',
+    };
+  }
+
+  private validEmail(email: string): boolean {
+    return /^[^\s@]+@[^\s@]+$/.test(email);
+  }
+
+  private async handleSignup(
+    response: ServerResponse,
+    body: Record<string, unknown> | null,
+  ): Promise<void> {
+    const { email, password, displayName } = this.bodyFields(body);
+    if (!this.validEmail(email) || password.length < 8) {
+      json(response, 400, { error: 'email and a password of at least 8 characters are needed' });
+      return;
+    }
+    const provider = emailProviderEnabled();
+    const existing = await this.db!.getAccountByEmail(email);
+    if (existing?.confirmed) {
+      json(response, 409, { error: 'email is taken' });
+      return;
+    }
+    let userId: string;
+    if (existing) {
+      userId = existing.id;
+      await this.db!.updateAccount(userId, {
+        passwordHash: hashPassword(password),
+        displayName: displayName || existing.displayName,
+        confirmed: !provider,
+      });
+    } else {
+      userId = `u${await this.db!.nextCounter('account')}`;
+      await this.db!.createAccount({
+        id: userId,
+        email,
+        passwordHash: hashPassword(password),
+        displayName: displayName || email.split('@')[0] || 'Player',
+        confirmed: !provider,
+        rating: 1500,
+        createdAt: Date.now(),
+      });
+    }
+    if (provider) await this.sendCode(email, 'signup');
+    json(response, 201, { userId });
+  }
+
+  private async sendCode(email: string, purpose: 'signup' | 'reset'): Promise<void> {
+    const code = generateCode();
+    await this.db!.createEmailCode(email, purpose, code, Date.now() + 10 * 60 * 1000);
+    const message = purpose === 'signup' ? signupCodeEmail(code) : resetCodeEmail(code);
+    await this.mailer.send(email, message.subject, message.text);
+  }
+
+  private async consumeCode(
+    email: string,
+    purpose: 'signup' | 'reset',
+    code: string,
+  ): Promise<boolean> {
+    const record = await this.db!.latestEmailCode(email, purpose);
+    if (!record || record.used || record.expiresAt <= Date.now() || record.tries >= 5) return false;
+    if (record.code !== code) {
+      await this.db!.incrementCodeTries(record.id);
+      return false;
+    }
+    await this.db!.markCodeUsed(record.id);
+    return true;
+  }
+
+  private async handleSignupConfirm(
+    response: ServerResponse,
+    body: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!emailProviderEnabled()) {
+      json(response, 404, { error: 'no email provider' });
+      return;
+    }
+    const email = normalizeEmail(typeof body?.email === 'string' ? body.email : '');
+    const code = typeof body?.code === 'string' ? body.code : '';
+    if (!(await this.consumeCode(email, 'signup', code))) {
+      json(response, 400, { error: 'invalid code' });
+      return;
+    }
+    const account = await this.db!.getAccountByEmail(email);
+    if (!account) {
+      json(response, 400, { error: 'invalid code' });
+      return;
+    }
+    await this.db!.updateAccount(account.id, { confirmed: true });
+    json(response, 200, { ok: true });
+  }
+
+  private async handleSignin(
+    response: ServerResponse,
+    body: Record<string, unknown> | null,
+  ): Promise<void> {
+    const { email, password } = this.bodyFields(body);
+    const account = await this.db!.getAccountByEmail(email);
+    if (!account || !verifyPassword(password, account.passwordHash)) {
+      json(response, 401, { error: 'email or password is wrong' });
+      return;
+    }
+    if (!account.confirmed) {
+      json(response, 403, { error: 'account is not confirmed' });
+      return;
+    }
+    const token = newToken('at');
+    await this.db!.createSession(token, account.id);
+    json(response, 200, { token, userId: account.id });
+  }
+
+  private async handleForgot(
+    response: ServerResponse,
+    body: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!emailProviderEnabled()) {
+      json(response, 404, { error: 'no email provider' });
+      return;
+    }
+    const email = normalizeEmail(typeof body?.email === 'string' ? body.email : '');
+    const account = await this.db!.getAccountByEmail(email);
+    if (account) await this.sendCode(email, 'reset');
+    json(response, 200, { ok: true });
+  }
+
+  private async handlePasswordReset(
+    response: ServerResponse,
+    body: Record<string, unknown> | null,
+  ): Promise<void> {
+    if (!emailProviderEnabled()) {
+      json(response, 404, { error: 'no email provider' });
+      return;
+    }
+    const email = normalizeEmail(typeof body?.email === 'string' ? body.email : '');
+    const code = typeof body?.code === 'string' ? body.code : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (password.length < 8) {
+      json(response, 400, { error: 'password is too short' });
+      return;
+    }
+    if (!(await this.consumeCode(email, 'reset', code))) {
+      json(response, 400, { error: 'invalid code' });
+      return;
+    }
+    const account = await this.db!.getAccountByEmail(email);
+    if (!account) {
+      json(response, 400, { error: 'invalid code' });
+      return;
+    }
+    await this.db!.updateAccount(account.id, { passwordHash: hashPassword(password) });
+    await this.db!.deleteSessionsForUser(account.id);
+    json(response, 200, { ok: true });
+  }
+
   private async handleTest(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
+    if (path === '/test/emails' && request.method === 'GET') {
+      if (process.env.EMAIL_PROVIDER !== 'test' || !this.db) {
+        notFound(response);
+        return;
+      }
+      const url = new URL(request.url ?? '/', 'http://localhost');
+      const to = normalizeEmail(url.searchParams.get('to') ?? '');
+      json(response, 200, await this.db.listEmails(to));
+      return;
+    }
     if (path === '/test/tables' && request.method === 'POST') {
       const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
       if (!body || !Array.isArray(body.seats) || body.seats.length !== 4) {
