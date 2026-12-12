@@ -13,7 +13,7 @@ import { Match } from '../rules/match.js';
 import { BOT_NAMES, Table } from './table.js';
 import type { SeatTransport } from './table.js';
 import { MemoryStore } from './store.js';
-import type { SeatConfig, Store, TableSettings } from './store.js';
+import type { SeatConfig, Store, TableRecord, TableSettings } from './store.js';
 import { Db, PostgresStore } from './db.js';
 import type { AccountRow } from './db.js';
 import {
@@ -153,7 +153,7 @@ export class GameServer {
     return `st_${randomBytes(18).toString('base64url')}`;
   }
 
-  private createTable(options: {
+  private async createTable(options: {
     seats: { kind: 'open' | 'bot' | 'model' | 'user'; name: string; userId?: string }[];
     levels?: [Rank, Rank];
     levelTeam?: 0 | 1;
@@ -164,9 +164,13 @@ export class GameServer {
     test: boolean;
     deck?: CardCode[];
     autoStart: boolean;
-  }): Table {
-    const id = `t${++this.tableCounter}`;
-    const matchId = `m${++this.matchCounter}`;
+    isPrivate?: boolean;
+    creatorId?: string;
+  }): Promise<Table> {
+    const tableNumber = this.db ? await this.db.nextCounter('table') : ++this.tableCounter;
+    const matchNumber = this.db ? await this.db.nextCounter('match') : ++this.matchCounter;
+    const id = `t${tableNumber}`;
+    const matchId = `m${matchNumber}`;
     const seatConfigs: SeatConfig[] = options.seats.map((seat) => ({
       kind: seat.kind,
       name: seat.name,
@@ -191,23 +195,51 @@ export class GameServer {
       match,
       test: options.test,
       nextDeck: options.deck ?? null,
+      isPrivate: options.isPrivate ?? false,
+      creatorId: options.creatorId ?? null,
     });
     this.tables.set(id, table);
-    void this.store.create({
+    await this.store.create({
       id,
       matchId,
       seats: seatConfigs,
       settings,
       match,
       test: options.test,
-      nextDeck: null,
+      nextDeck: options.deck ?? null,
       firstLeader: options.firstLeader,
+      private: options.isPrivate ?? false,
+      creatorId: options.creatorId,
     });
     for (let seat = 0; seat < 4; seat++) {
       this.tokens.set(seatConfigs[seat].token, { table, seat });
     }
-    if (options.autoStart) table.startFirstHand(options.deck, options.firstLeader);
+    if (options.autoStart) {
+      table.startFirstHand(options.deck, options.firstLeader);
+      await this.persistTable(table);
+    }
     return table;
+  }
+
+  private tableRecord(table: Table): TableRecord {
+    return {
+      id: table.id,
+      matchId: table.matchId,
+      seats: table.seats,
+      settings: table.settings,
+      match: table.match,
+      test: table.test,
+      nextDeck: table.nextDeck,
+      firstLeader: table.match.stateFor(0).turn ?? undefined,
+      private: table.isPrivate,
+      creatorId: table.creatorId ?? undefined,
+    };
+  }
+
+  private async persistTable(table: Table): Promise<void> {
+    if (this.store instanceof PostgresStore) {
+      await this.store.save(this.tableRecord(table));
+    }
   }
 
   private handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -274,7 +306,7 @@ export class GameServer {
       }
       const displayName =
         typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.trim().slice(0, 40) : 'Player';
-      const table = this.createTable({
+      const table = await this.createTable({
         seats: [
           { kind: 'open', name: displayName },
           { kind: 'bot', name: 'bot' },
@@ -332,6 +364,89 @@ export class GameServer {
       });
       return true;
     }
+    if (request.method === 'GET') {
+      const userMatch = /^\/api\/users\/([^/]+)$/.exec(path);
+      if (userMatch) {
+        const account = await this.db.getAccountById(userMatch[1]);
+        if (!account) {
+          json(response, 404, { error: 'no such user' });
+          return true;
+        }
+        json(response, 200, { userId: account.id, displayName: account.displayName, rating: account.rating });
+        return true;
+      }
+      const matchMatch = /^\/api\/matches\/([^/]+)$/.exec(path);
+      if (matchMatch) {
+        const match = await this.db.getMatch(matchMatch[1]);
+        if (!match) {
+          json(response, 404, { error: 'no such match' });
+          return true;
+        }
+        json(response, 200, {
+          matchId: match.id,
+          tableId: match.tableId,
+          status: match.status,
+          winner: match.winner,
+          rated: match.rated,
+          seats: match.seats,
+          ratingChanges: match.ratingChanges ?? [],
+        });
+        return true;
+      }
+      if (path === '/api/invitations') {
+        const account = await this.requireAccount(request);
+        if (!account) {
+          json(response, 401, { error: 'sign in required' });
+          return true;
+        }
+        const invitations = await this.db.invitationsFor(account.id);
+        json(
+          response,
+          200,
+          invitations.map((invitation) => ({
+            tableId: invitation.tableId,
+            creatorId: invitation.creatorId,
+            creatorName: invitation.creatorName,
+          })),
+        );
+        return true;
+      }
+      const tableMatch = /^\/api\/tables\/([^/]+)$/.exec(path);
+      if (tableMatch) {
+        const account = await this.requireAccount(request);
+        if (!account) {
+          json(response, 401, { error: 'sign in required' });
+          return true;
+        }
+        const table = this.tables.get(tableMatch[1]);
+        if (!table || !table.isPrivate) {
+          json(response, 404, { error: 'no such table' });
+          return true;
+        }
+        const invited = await this.db.isInvited(table.id, account.id);
+        const seat = table.seats.findIndex((entry) => entry.userId === account.id);
+        if (!invited && seat < 0 && table.creatorId !== account.id) {
+          json(response, 403, { error: 'not invited' });
+          return true;
+        }
+        const match = await this.db.getMatch(table.matchId);
+        json(response, 200, {
+          tableId: table.id,
+          matchId: table.matchId,
+          creatorId: table.creatorId,
+          status: match?.status ?? 'waiting',
+          seat: seat >= 0 ? seat : null,
+          seatToken: seat >= 0 ? table.seats[seat].token : null,
+          seats: table.seats.map((entry) => ({
+            kind: entry.kind,
+            name: entry.name,
+            userId: entry.userId ?? null,
+          })),
+        });
+        return true;
+      }
+      return false;
+    }
     if (request.method !== 'POST') return false;
 
     if (path === '/api/signup' || path === '/api/signin' || path === '/api/password/forgot') {
@@ -363,6 +478,30 @@ export class GameServer {
     if (path === '/api/password/reset') {
       const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
       await this.handlePasswordReset(response, body);
+      return true;
+    }
+    if (path === '/api/tables' && request.method === 'POST') {
+      await this.handleCreatePrivateTable(request, response);
+      return true;
+    }
+    const inviteMatch = /^\/api\/tables\/([^/]+)\/invite$/.exec(path);
+    if (inviteMatch) {
+      await this.handleInvite(request, response, inviteMatch[1]);
+      return true;
+    }
+    const joinMatch = /^\/api\/tables\/([^/]+)\/join$/.exec(path);
+    if (joinMatch) {
+      await this.handleJoin(request, response, joinMatch[1]);
+      return true;
+    }
+    const aiMatch = /^\/api\/tables\/([^/]+)\/seats\/([0-3])\/ai$/.exec(path);
+    if (aiMatch) {
+      await this.handleAiSeat(request, response, aiMatch[1], Number(aiMatch[2]));
+      return true;
+    }
+    const startMatch = /^\/api\/tables\/([^/]+)\/start$/.exec(path);
+    if (startMatch) {
+      await this.handleStartTable(request, response, startMatch[1]);
       return true;
     }
     return false;
@@ -530,6 +669,188 @@ export class GameServer {
     json(response, 200, { ok: true });
   }
 
+  private async handleCreatePrivateTable(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const account = await this.requireAccount(request);
+    if (!account) {
+      json(response, 401, { error: 'sign in required' });
+      return;
+    }
+    const table = await this.createTable({
+      seats: [
+        { kind: 'user', name: account.displayName, userId: account.id },
+        { kind: 'open', name: '' },
+        { kind: 'open', name: '' },
+        { kind: 'open', name: '' },
+      ],
+      test: false,
+      autoStart: false,
+      isPrivate: true,
+      creatorId: account.id,
+    });
+    json(response, 201, { tableId: table.id, seat: 0, seatToken: table.seats[0].token });
+  }
+
+  private async privateTableFor(
+    request: IncomingMessage,
+    response: ServerResponse,
+    tableId: string,
+    creatorOnly: boolean,
+  ): Promise<{ table: Table; account: AccountRow } | null> {
+    const account = await this.requireAccount(request);
+    if (!account) {
+      json(response, 401, { error: 'sign in required' });
+      return null;
+    }
+    const table = this.tables.get(tableId);
+    if (!table || !table.isPrivate) {
+      json(response, 404, { error: 'no such table' });
+      return null;
+    }
+    if (creatorOnly && table.creatorId !== account.id) {
+      json(response, 403, { error: 'only the creator may do that' });
+      return null;
+    }
+    return { table, account };
+  }
+
+  private async handleInvite(
+    request: IncomingMessage,
+    response: ServerResponse,
+    tableId: string,
+  ): Promise<void> {
+    const account = await this.requireAccount(request);
+    if (!account) {
+      json(response, 401, { error: 'sign in required' });
+      return;
+    }
+    const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
+    const provider = emailProviderEnabled();
+    const secret = turnstileSecret();
+    if (provider && secret) {
+      const token = typeof body?.turnstileToken === 'string' ? body.turnstileToken : '';
+      if (!(await verifyTurnstile(secret, token))) {
+        json(response, 403, { error: 'human check failed' });
+        return;
+      }
+    }
+    const found = await this.privateTableFor(request, response, tableId, true);
+    if (!found) return;
+    const { table } = found;
+    const email = normalizeEmail(typeof body?.email === 'string' ? body.email : '');
+    const invitee = await this.db!.getAccountByEmail(email);
+    if (!invitee) {
+      json(response, 404, { error: 'no account with that email' });
+      return;
+    }
+    if (provider) {
+      const sent = await this.db!.countInvitationSends(account.id, Date.now() - 60 * 60 * 1000);
+      if (sent >= 16) {
+        json(response, 429, { error: 'invitation limit reached' });
+        return;
+      }
+    }
+    await this.db!.addInvitation(table.id, email, invitee.id, account.id);
+    if (provider) {
+      await this.db!.recordInvitationSend(account.id);
+      const host = request.headers.host ?? `127.0.0.1:${this.port}`;
+      const message = invitationEmail(account.displayName, table.id, `http://${host}`);
+      await this.mailer.send(email, message.subject, message.text);
+    }
+    json(response, 200, { ok: true });
+  }
+
+  private async handleJoin(
+    request: IncomingMessage,
+    response: ServerResponse,
+    tableId: string,
+  ): Promise<void> {
+    const found = await this.privateTableFor(request, response, tableId, false);
+    if (!found) return;
+    const { table, account } = found;
+    const already = table.seats.findIndex((seat) => seat.userId === account.id);
+    if (already >= 0) {
+      json(response, 200, { seat: already, seatToken: table.seats[already].token });
+      return;
+    }
+    if (!(await this.db!.isInvited(table.id, account.id))) {
+      json(response, 403, { error: 'not invited' });
+      return;
+    }
+    const seat = table.seats.findIndex((entry) => entry.kind === 'open');
+    if (seat < 0) {
+      json(response, 409, { error: 'table is full' });
+      return;
+    }
+    const config: SeatConfig = {
+      kind: 'user',
+      name: account.displayName,
+      userId: account.id,
+      token: table.seats[seat].token,
+    };
+    table.setSeat(seat, config);
+    await this.persistTable(table);
+    json(response, 200, { seat, seatToken: config.token });
+  }
+
+  private async handleAiSeat(
+    request: IncomingMessage,
+    response: ServerResponse,
+    tableId: string,
+    seat: number,
+  ): Promise<void> {
+    const body = (await readBody(request).catch(() => null)) as Record<string, unknown> | null;
+    const found = await this.privateTableFor(request, response, tableId, true);
+    if (!found) return;
+    const { table } = found;
+    if (table.seats[seat].kind !== 'open') {
+      json(response, 409, { error: 'seat is taken' });
+      return;
+    }
+    const kind = body?.kind === 'model' ? 'model' : body?.kind === 'bot' ? 'bot' : null;
+    if (!kind) {
+      json(response, 400, { error: 'kind must be bot or model' });
+      return;
+    }
+    table.setSeat(seat, {
+      kind,
+      name: kind === 'model' ? 'AI player' : 'bot',
+      token: table.seats[seat].token,
+    });
+    await this.persistTable(table);
+    json(response, 200, { ok: true });
+  }
+
+  private async handleStartTable(
+    request: IncomingMessage,
+    response: ServerResponse,
+    tableId: string,
+  ): Promise<void> {
+    const found = await this.privateTableFor(request, response, tableId, true);
+    if (!found) return;
+    const { table } = found;
+    if (table.seats.some((seat) => seat.kind === 'open')) {
+      json(response, 409, { error: 'all four seats must be filled' });
+      return;
+    }
+    const match = await this.db!.getMatch(table.matchId);
+    if (match && match.status !== 'waiting') {
+      json(response, 409, { error: 'match has already started' });
+      return;
+    }
+    const rated = table.seats.every((seat) => seat.kind === 'user' && Boolean(seat.userId));
+    await this.db!.markMatchPlaying(
+      table.matchId,
+      table.seats.map((seat) => ({ kind: seat.kind, userId: seat.userId, name: seat.name })),
+      rated,
+    );
+    table.startFirstHand();
+    await this.persistTable(table);
+    json(response, 200, { matchId: table.matchId });
+  }
+
   private async handleTest(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
     if (path === '/test/emails' && request.method === 'GET') {
       if (process.env.EMAIL_PROVIDER !== 'test' || !this.db) {
@@ -585,7 +906,7 @@ export class GameServer {
         typeof body.clockSeconds === 'number' && body.clockSeconds > 0 ? body.clockSeconds : undefined;
       const botDelayMs =
         typeof body.botDelayMs === 'number' && body.botDelayMs >= 0 ? body.botDelayMs : undefined;
-      const table = this.createTable({
+      const table = await this.createTable({
         seats,
         levels,
         levelTeam,
@@ -631,7 +952,16 @@ export class GameServer {
         return;
       }
       try {
+        if (this.db) {
+          const rated = table.seats.every((seat) => seat.kind === 'user' && Boolean(seat.userId));
+          await this.db.markMatchPlaying(
+            table.matchId,
+            table.seats.map((seat) => ({ kind: seat.kind, userId: seat.userId, name: seat.name })),
+            rated,
+          );
+        }
         table.startNextHand();
+        await this.persistTable(table);
         json(response, 200, { ok: true });
       } catch {
         json(response, 409, { error: 'cannot start' });

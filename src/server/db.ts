@@ -384,6 +384,14 @@ export class Db {
     }));
   }
 
+  async isInvited(tableId: string, userId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `SELECT 1 FROM invitations WHERE table_id = $1 AND user_id = $2 LIMIT 1`,
+      [tableId, userId],
+    );
+    return result.rowCount !== null && result.rowCount > 0;
+  }
+
   async countInvitationSends(userId: string, since: number): Promise<number> {
     const result = await this.pool.query(
       `SELECT count(*)::int AS count FROM invitation_sends WHERE user_id = $1 AND sent_at > $2`,

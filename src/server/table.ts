@@ -38,6 +38,8 @@ export class Table {
   readonly settings: TableSettings;
   readonly match: Match;
   readonly test: boolean;
+  readonly isPrivate: boolean;
+  readonly creatorId: string | null;
   nextDeck: CardCode[] | null;
 
   timeout: TimeoutInfo | null = null;
@@ -56,6 +58,8 @@ export class Table {
     match: Match;
     test: boolean;
     nextDeck?: CardCode[] | null;
+    isPrivate?: boolean;
+    creatorId?: string | null;
   }) {
     this.id = options.id;
     this.matchId = options.matchId;
@@ -63,6 +67,8 @@ export class Table {
     this.settings = options.settings;
     this.match = options.match;
     this.test = options.test;
+    this.isPrivate = options.isPrivate ?? false;
+    this.creatorId = options.creatorId ?? null;
     this.nextDeck = options.nextDeck ?? null;
     for (let seat = 0; seat < 4; seat++) {
       if (this.seats[seat].kind === 'bot' || this.seats[seat].kind === 'model') this.attachBot(seat);
@@ -111,6 +117,14 @@ export class Table {
 
   detach(seat: number, transport: SeatTransport): void {
     if (this.connections.get(seat) === transport) this.connections.delete(seat);
+  }
+
+  setSeat(seat: number, config: SeatConfig): void {
+    this.seats[seat] = config;
+    if (config.kind === 'bot' || config.kind === 'model') {
+      this.attachBot(seat);
+      this.broadcast();
+    }
   }
 
   private attachBot(seat: number): void {
