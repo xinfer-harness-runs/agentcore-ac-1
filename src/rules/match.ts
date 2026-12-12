@@ -53,6 +53,7 @@ export interface SeatState {
   lastFinished: number[] | null;
   tribute: TributeInfo | null;
   firstPlayDone: boolean;
+  topInfo: Combination | null;
 }
 
 const LEVEL_ORDER: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
@@ -461,6 +462,7 @@ export class Match {
           }
         : null,
       firstPlayDone: this.firstPlayDone,
+      topInfo: this.topCombo ? { ...this.topCombo, cards: [...this.topCombo.cards] } : null,
     };
   }
 }

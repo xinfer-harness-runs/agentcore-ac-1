@@ -25,7 +25,7 @@ export interface Combination {
   size?: number;
 }
 
-interface ConcreteCard {
+export interface ConcreteCard {
   rank: Rank | 'SJ' | 'BJ';
   suit: Suit | null;
   code: CardCode;
@@ -175,6 +175,10 @@ function classifyExact(cards: ConcreteCard[]): Combination | null {
   }
 
   return null;
+}
+
+export function classifyConcrete(cards: ConcreteCard[]): Combination | null {
+  return classifyExact(cards);
 }
 
 function allAssignments(wildCount: number): ConcreteCard[][] {

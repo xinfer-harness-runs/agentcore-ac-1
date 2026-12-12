@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guandan</title>
+  <script>
+    try {
+      var stored = localStorage.getItem('guandan.lang');
+      if (stored === 'zh' || stored === 'zh-CN') document.documentElement.lang = 'zh-CN';
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="nav">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">♣</span>
+      <span class="brand-name"><span class="en">Guandan</span><span class="zh">掼蛋</span></span>
+      <span class="build-label" data-build-label></span>
+    </a>
+    <div class="nav-right">
+      <a href="/about"><span class="en">About</span><span class="zh">关于</span></a>
+      <button type="button" class="language-button" data-language-button>
+        <span class="en">中文</span><span class="zh">English</span>
+      </button>
+    </div>
+  </nav>
+  <main class="about">
+    <h1><span class="en">About Guandan</span><span class="zh">关于掼蛋</span></h1>
+    <p>
+      <span class="en">Guandan (掼蛋) is a partnership climbing game for four players. You and the player opposite you
+      are a team; the other two players are the opposing team. The aim is to empty your hand before the other team
+      and to move your team's level from 2 all the way to A.</span>
+      <span class="zh">掼蛋是四人两队的攀爬类纸牌游戏。你和对家一队，另外两位玩家是对方。目标是先出完手牌，并把本队的级别从2一路打到A。</span>
+    </p>
+
+    <section>
+      <h2><span class="en">What is Guandan</span><span class="zh">什么是掼蛋</span></h2>
+      <p>
+        <span class="en">Two standard decks are shuffled together: 108 cards including four jokers. Each player gets
+        27 cards. Seats are numbered 0 to 3 and play passes counterclockwise. Seats 0 and 2 form team 0; seats 1 and
+        3 form team 1. Partners sit opposite each other.</span>
+        <span class="zh">两副标准扑克牌洗在一起，共108张，包括四张王。每人27张。座位编号为0到3，按逆时针出牌。0号和2号位为0队，1号和3号位为1队，队友相对而坐。</span>
+      </p>
+      <p>
+        <span class="en">Each team has a level, from 2, 3, 4 and so on through 10, J, Q, K and A. Both teams begin at
+        2. A hand is played at one level, the hand level. The first hand is at level 2. After that, the hand level is
+        the level of the team whose player finished first in the previous hand, after that team's level went up.</span>
+        <span class="zh">每队都有级别，从2、3、4一直到10、J、Q、K、A，两队都从2开始。每一局只用一个级别，叫本局级牌。第一局打2，之后由上一局头游所在队的升级后的级别决定。</span>
+      </p>
+      <p>
+        <span class="en">The cards of the hand level's rank are the <strong>level cards</strong> (级牌). The two
+        hearts of that rank are the <strong>wild hearts</strong> (逢人配). A wild heart can stand for any card except a
+        joker, in any combination, or it can be played as itself. Both wild hearts may be used in one play. For
+        example, at level 5, 5♥ with 9♠ is a pair of nines, and 5♥ with 9♠ 9♥ 9♣ is a bomb of four nines.</span>
+        <span class="zh">本局级别的牌叫<strong>级牌</strong>，其中两张红桃是<strong>逢人配</strong>。逢人配可以代替除王以外的任意一张牌，组成任何牌型，也可以当作自己打出；同一手牌可以同时用两张逢人配。例如打5时，红桃5配黑桃9就是一对9，红桃5配黑桃9、红桃9、梅花9就是四个9的炸弹。</span>
+      </p>
+    </section>
+
+    <section>
+      <h2><span class="en">How to play</span><span class="zh">玩法</span></h2>
+      <h3><span class="en">Rank and combinations</span><span class="zh">大小与牌型</span></h3>
+      <p>
+        <span class="en">For singles, pairs, triples, full houses and bombs, ranks run from low to high as 2, 3, 4,
+        5, 6, 7, 8, 9, 10, J, Q, K, A, then the level card, then the small joker, then the big joker. The level card
+        leaves its usual place. So at level 2, a 2 beats an ace, and at level 8 an 8 beats an ace. Suits do not matter
+        except for a straight flush.</span>
+        <span class="zh">单张、对子、三张、三带二和炸弹的大小顺序是：2、3、4、5、6、7、8、9、10、J、Q、K、A，然后是级牌、小王、大王。级牌离开原来的位置。因此打2时2大于A，打8时8大于A。除同花顺外，花色不分大小。</span>
+      </p>
+      <p>
+        <span class="en">In straights, three consecutive pairs, two consecutive triples and straight flushes, cards
+        keep their natural order, with the level card in its normal place. An ace may be low in A-2-3-4-5, but nothing
+        wraps around: J-Q-K-A-2 is not a straight.</span>
+        <span class="zh">顺子、三连对、钢板和同花顺中，级牌回到自然顺序，A可以作最小的牌组成A-2-3-4-5，但不能循环，例如J-Q-K-A-2不是顺子。</span>
+      </p>
+      <p>
+        <span class="en">The combinations are: a single; a pair; a triple; a full house (a triple plus a pair, compared
+        by the triple); a straight of five cards, not all one suit, from A-2-3-4-5 up to 10-J-Q-K-A; three consecutive
+        pairs; two consecutive triples; a bomb of four to ten cards of one rank; a straight flush; and the four
+        jokers. Jokers may only be singles, pairs of the same joker, or the four-jokers bomb.</span>
+        <span class="zh">牌型有：单张、对子、三张、三带二（看三张的大小）、五张顺子（不能是同花，最小A-2-3-4-5，最大10-J-Q-K-A）、三连对、钢板、四到十张同一点数的炸弹、同花顺和四大天王。王只能单出、出两张相同的王，或者组成四大天王。</span>
+      </p>
+      <p>
+        <span class="en">Bombs, straight flushes and four jokers beat ordinary combinations. Their order is four-card
+        bomb, five-card bomb, straight flush, six-card bomb, seven, eight, nine, ten-card bomb, then the four jokers.
+        Bombs of the same size compare by rank. For example, a five-card bomb beats any four-card bomb, a straight
+        flush beats a five-card bomb, and a six-card bomb beats a straight flush.</span>
+        <span class="zh">炸弹、同花顺和四大天王可以压普通牌型。大小依次是：四张炸弹、五张炸弹、同花顺、六张炸弹、七张、八张、九张、十张炸弹、四大天王。同样张数的炸弹比点数。例如五张炸弹大于四张炸弹，同花顺大于五张炸弹，六张炸弹又大于同花顺。</span>
+      </p>
+      <h3><span class="en">Tricks and finishing</span><span class="zh">一轮与出完</span></h3>
+      <p>
+        <span class="en">The leader plays any legal combination. Each following player either passes or plays the
+        same combination with the same number of cards and a higher rank, or beats it with a bomb, straight flush or
+        four jokers. The leader cannot pass. A trick ends when everyone else who still holds cards has passed after
+        the last play. The player who made that play leads next. If that player has just gone out, their partner leads
+        instead.</span>
+        <span class="zh">首家可以出任意合法牌型。后面的人可以选择过，或者用张数相同、牌型相同且更大的牌压过；也可以用炸弹、同花顺或四大天王压。首家不能过。一轮中最后出牌之后，其他还有牌的人都过后，这一轮结束，由最后出牌的人首出；如果他刚出完牌，则由对家首出。</span>
+      </p>
+      <p>
+        <span class="en">A player who plays their last cards finishes, taking 1st, 2nd, 3rd or 4th place. The hand
+        ends as soon as both players of one team have finished; the remaining players are then placed in turn order
+        from the seat after the last finisher.</span>
+        <span class="zh">出完手牌的人依次成为头游、二游、三游或末游。一队的两个人都出完后本局立即结束，剩下的人从最后出完者的下家开始按顺序排位。</span>
+      </p>
+      <h3><span class="en">Levels and winning</span><span class="zh">升级与获胜</span></h3>
+      <p>
+        <span class="en">The team of the first finisher moves up: three levels if the partner was 2nd, two if the
+        partner was 3rd, and one if the partner was 4th. Levels never go above A. To win the match, a team must be at
+        A, play a hand at A, and finish 1st with the partner 2nd or 3rd. If the partner is 4th, the team stays at A and
+        play continues; reaching A alone is not enough.</span>
+        <span class="zh">头游所在队升级：对家二游升三级，对家三游升两级，对家末游升一级，最高到A。要赢得整场比赛，必须本队打A、本局也打A，并且头游、对家二游或三游。若对家末游，则继续打A，直到一方获胜；仅仅升到A还不够。</span>
+      </p>
+    </section>
+
+    <section>
+      <h2><span class="en">The rules</span><span class="zh">规则</span></h2>
+      <h3><span class="en">Tribute and return tribute</span><span class="zh">进贡与还贡</span></h3>
+      <p>
+        <span class="en">Every hand after the first begins with <strong>tribute</strong> (进贡), after the deal and
+        before the first play. If the previous hand's 1st and 2nd were not partners, the 4th-place player gives one
+        card to the 1st-place player: single tribute. If 1st and 2nd were partners, both players of the other team
+        give one card: double tribute. The higher card goes to the 1st-place player, the lower to the 2nd. If they are
+        equal, the 1st-place player gets the card of the giver who sits next after them in turn order.</span>
+        <span class="zh">从第二局开始，发牌后、首出前要<strong>进贡</strong>。上一局头游和二游不是队友时，末游向头游进一张牌，叫单贡；若头游和二游是队友，则另一队两人都进贡，叫双贡。大牌给头游，小牌给二游；两张一样大时，头游收头游下家那一位进的牌。</span>
+      </p>
+      <p>
+        <span class="en">The tribute card is the giver's highest card by the rank order at the new hand level, not
+        counting wild hearts. If several cards share that rank, the giver chooses one. When the givers hold both big
+        jokers between them, tribute is refused (抗贡). In single tribute the one giver must hold both; in double
+        tribute the two givers hold them together.</span>
+        <span class="zh">进贡的牌是进贡者手中按新局级牌顺序最大的牌，不计算逢人配；同点数可自选一张。进贡者一方合计持有两张大王时可以抗贡：单贡时由这一个人持有两张大王，双贡时由两个人合计持有。</span>
+      </p>
+      <p>
+        <span class="en">Each player who received a tribute card gives one card back: <strong>return tribute</strong>
+        (还贡). The returned card must be a 2 through 10 of any suit, whatever the hand level. A player with no such
+        card returns their lowest card by the rank order. After tribute, the single-tribute giver leads; in double
+        tribute the player who gave the higher card leads, with the same turn-order tie-break. If tribute was refused,
+        the previous hand's first finisher leads.</span>
+        <span class="zh">收到贡牌的人要<strong>还贡</strong>一张。还的牌必须是任意花色的2到10，与级牌无关；没有这样的牌时，按大小顺序还最小的一张。进贡后，单贡由进贡者首出；双贡由进贡大牌的人首出，相同点数时按头游下家的顺序决定。抗贡时由上一局头游首出。</span>
+      </p>
+      <h3><span class="en">The turn clock</span><span class="zh">出牌计时</span></h3>
+      <p>
+        <span class="en">Each turn lasts 30 seconds. If a follower's time runs out, the server passes for them. If a
+        leader's time runs out, the table waits for that leader and does not play for them. If a tribute giver's time
+        runs out, the server gives the required card; if a returner's time runs out, the server returns the lowest
+        card allowed. The table shows a warning whenever time runs out.</span>
+        <span class="zh">每次出牌有30秒。跟牌的人超时由服务器代过；首出的人超时则一直等待，服务器不会代出。进贡超时由服务器按规则给出贡牌；还贡超时则还允许的最小的牌。每次超时牌桌都会显示提示。</span>
+      </p>
+      <p>
+        <span class="en">A test table only deals when asked, so a hand can be studied or replayed. The ordinary
+        table deals the next hand five seconds after the previous one ends, until the match is won.</span>
+        <span class="zh">测试牌桌只在收到请求时发牌，方便研究或复盘。普通牌桌在上一局结束后五秒发下一局，直到整场比赛结束。</span>
+      </p>
+    </section>
+  </main>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

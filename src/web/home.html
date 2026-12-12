@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guandan</title>
+  <script>
+    try {
+      var stored = localStorage.getItem('guandan.lang');
+      if (stored === 'zh' || stored === 'zh-CN') document.documentElement.lang = 'zh-CN';
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="nav">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">♣</span>
+      <span class="brand-name"><span class="en">Guandan</span><span class="zh">掼蛋</span></span>
+      <span class="build-label" data-build-label></span>
+    </a>
+    <div class="nav-right">
+      <a href="/about"><span class="en">About</span><span class="zh">关于</span></a>
+      <button type="button" class="language-button" data-language-button>
+        <span class="en">中文</span><span class="zh">English</span>
+      </button>
+    </div>
+  </nav>
+  <main class="home-panel">
+    <div class="home-inner">
+      <div class="home-left">
+        <h1 class="home-title"><span class="en">Guandan</span><span class="zh">掼蛋</span></h1>
+        <p class="home-subtitle"><span class="en">掼 蛋</span><span class="zh">Guandan</span></p>
+        <p class="home-sentence">
+          <span class="en">A partnership card game. Play from two to ace with three bots at your table.</span>
+          <span class="zh">四人两队的升级牌局。与三位机器人同桌，从2一路打到A。</span>
+        </p>
+        <div class="home-controls">
+          <label for="display-name"><span class="en">Display name</span><span class="zh">昵称</span></label>
+          <input id="display-name" type="text" maxlength="40" autocomplete="nickname">
+          <button id="start-table" class="primary-button" type="button">
+            <span class="en">Start a table with three bots</span><span class="zh">和三个机器人开一桌</span>
+          </button>
+        </div>
+      </div>
+      <div class="home-cards" aria-hidden="true">
+        <div class="home-card one"><span class="corner">K<span class="suit">♠</span></span></div>
+        <div class="home-card two red"><span class="corner">2<span class="suit">♥</span></span></div>
+        <div class="home-card three"><span class="corner">A<span class="suit">♣</span></span></div>
+      </div>
+    </div>
+  </main>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

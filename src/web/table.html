@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guandan table</title>
+  <script>
+    try {
+      var stored = localStorage.getItem('guandan.lang');
+      if (stored === 'zh' || stored === 'zh-CN') document.documentElement.lang = 'zh-CN';
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav class="nav">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">♣</span>
+      <span class="brand-name"><span class="en">Guandan</span><span class="zh">掼蛋</span></span>
+      <span class="build-label" data-build-label></span>
+    </a>
+    <div class="nav-right">
+      <a href="/about"><span class="en">About</span><span class="zh">关于</span></a>
+      <button type="button" class="language-button" data-language-button>
+        <span class="en">中文</span><span class="zh">English</span>
+      </button>
+    </div>
+  </nav>
+  <main class="table-page">
+    <div class="hud">
+      <span class="status" id="turn-status" role="status" aria-label="turn"></span>
+      <span class="status" id="levels-status" role="status" aria-label="levels"></span>
+      <span class="timer" id="time-left" role="timer" aria-label="time left"></span>
+    </div>
+    <div class="notice-area">
+      <div class="notice" id="tribute-status" role="status" aria-label="tribute"></div>
+      <div class="alert" id="warning" role="alert"></div>
+    </div>
+    <div class="seat-grid">
+      <section class="seat" data-area="partner" role="region" aria-label="partner">
+        <div class="seat-meta"><span class="seat-name"></span><span class="seat-count"></span><span class="seat-place"></span></div>
+        <div class="seat-cards"></div>
+      </section>
+      <section class="seat" data-area="previous" role="region" aria-label="previous opponent">
+        <div class="seat-meta"><span class="seat-name"></span><span class="seat-count"></span><span class="seat-place"></span></div>
+        <div class="seat-cards"></div>
+      </section>
+      <section class="seat" data-area="next" role="region" aria-label="next opponent">
+        <div class="seat-meta"><span class="seat-name"></span><span class="seat-count"></span><span class="seat-place"></span></div>
+        <div class="seat-cards"></div>
+      </section>
+      <section class="seat" data-area="you" role="region" aria-label="you">
+        <div class="seat-meta"><span class="seat-name"></span><span class="seat-count"></span><span class="seat-place"></span></div>
+        <div class="seat-cards"></div>
+      </section>
+    </div>
+    <div class="actions">
+      <button type="button" class="play-button" id="play-button"><span class="en">Play</span><span class="zh">出牌</span></button>
+      <button type="button" id="pass-button"><span class="en">Pass</span><span class="zh">过</span></button>
+      <button type="button" id="hint-button"><span class="en">Hint</span><span class="zh">提示</span></button>
+    </div>
+    <section class="hand-region" role="region" aria-label="your hand">
+      <div class="hand-cards" id="hand-cards"></div>
+    </section>
+  </main>
+  <script src="/rules.js"></script>
+  <script src="/i18n.js"></script>
+  <script src="/table.js"></script>
+</body>
+</html>

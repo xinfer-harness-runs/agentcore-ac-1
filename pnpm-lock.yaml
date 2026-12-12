@@ -24,6 +24,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^3.2.0
         version: 3.2.7(vitest@3.2.7(@types/node@22.20.8))
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
       typescript:
         specifier: ^5.8.0
         version: 5.9.3
