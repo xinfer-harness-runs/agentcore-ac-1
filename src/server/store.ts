@@ -25,6 +25,8 @@ export interface TableRecord {
   test: boolean;
   nextDeck: CardCode[] | null;
   firstLeader?: number;
+  private?: boolean;
+  creatorId?: string;
 }
 
 /** All game state sits behind this interface (R14). Group 1 uses memory. */
