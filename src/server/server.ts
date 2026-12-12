@@ -376,9 +376,12 @@ export class GameServer {
       }
       const displayName =
         typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.trim().slice(0, 40) : 'Player';
+      const account = await this.requireAccount(request);
       const table = await this.createTable({
         seats: [
-          { kind: 'open', name: displayName },
+          account
+            ? { kind: 'user', name: account.displayName, userId: account.id }
+            : { kind: 'open', name: displayName },
           { kind: 'bot', name: 'bot' },
           { kind: 'bot', name: 'bot' },
           { kind: 'bot', name: 'bot' },
@@ -907,7 +910,11 @@ export class GameServer {
       return;
     }
     const match = await this.db!.getMatch(table.matchId);
-    if (match && match.status !== 'waiting') {
+    if (match && match.status === 'finished') {
+      json(response, 409, { error: 'match has already started' });
+      return;
+    }
+    if (table.match.phase !== 'waiting') {
       json(response, 409, { error: 'match has already started' });
       return;
     }
@@ -1015,6 +1022,7 @@ export class GameServer {
         return;
       }
       table.nextDeck = [...(body.deck as CardCode[])];
+      await this.persistTable(table);
       json(response, 200, { ok: true });
       return;
     }
@@ -1067,6 +1075,10 @@ export class GameServer {
     let type = 'text/html; charset=utf-8';
     if (path === '/') file = 'home.html';
     else if (path === '/about') file = 'about.html';
+    else if (path === '/signup') file = 'signup.html';
+    else if (path === '/signin') file = 'signin.html';
+    else if (path === '/forgot-password') file = 'forgot-password.html';
+    else if (/^\/tables\/[^/]+$/.test(path)) file = 'private.html';
     else if (/^\/play\/[^/]+$/.test(path)) file = 'table.html';
     else if (/^\/[a-z0-9-]+\.(css|js|svg|png)$/.test(path)) {
       file = path.slice(1);
@@ -1083,7 +1095,7 @@ export class GameServer {
       return;
     }
     if (file.endsWith('.html')) {
-      const config = `<script>window.__BUILD_LABEL__=${JSON.stringify(this.buildLabel)};</script>`;
+      const config = `<script>window.__BUILD_LABEL__=${JSON.stringify(this.buildLabel)};window.__EMAIL_PROVIDER__=${emailProviderEnabled()};window.__TURNSTILE_SITE_KEY__=${JSON.stringify(turnstileSiteKey() ?? '')};</script>`;
       content = content.includes('</head>') ? content.replace('</head>', `${config}</head>`) : config + content;
     }
     response.writeHead(200, { 'content-type': type, 'content-length': Buffer.byteLength(content) });

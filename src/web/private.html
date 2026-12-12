@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Private table · Guandan</title>
+  <script>
+    try { var s = localStorage.getItem('guandan.lang'); if (s === 'zh' || s === 'zh-CN') document.documentElement.lang = 'zh-CN'; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-private-page>
+  <nav class="nav">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">♣</span>
+      <span class="brand-name"><span class="en">Guandan</span><span class="zh">掼蛋</span></span>
+      <span class="build-label" data-build-label></span>
+    </a>
+    <div class="nav-right">
+      <a href="/about"><span class="en">About</span><span class="zh">关于</span></a>
+      <button type="button" class="language-button" data-language-button><span class="en">中文</span><span class="zh">English</span></button>
+    </div>
+  </nav>
+  <main class="sheet-wrap">
+    <section class="sheet">
+      <h1><span class="en">Private table</span><span class="zh">私人牌桌</span></h1>
+      <ul class="seats" aria-label="seats">
+        <li><span class="seat-label"><span class="en">Seat 1</span><span class="zh">1号位</span></span><span class="seat-name">…</span></li>
+        <li><span class="seat-label"><span class="en">Seat 2</span><span class="zh">2号位</span></span><span class="seat-name">…</span></li>
+        <li><span class="seat-label"><span class="en">Seat 3</span><span class="zh">3号位</span></span><span class="seat-name">…</span></li>
+        <li><span class="seat-label"><span class="en">Seat 4</span><span class="zh">4号位</span></span><span class="seat-name">…</span></li>
+      </ul>
+      <p class="form-error" role="alert" hidden></p>
+      <div id="join-area" hidden>
+        <button id="join" class="primary-button" type="button"><span class="en">Join</span><span class="zh">加入</span></button>
+      </div>
+      <div id="creator-controls" hidden>
+        <label for="invite-email"><span class="en">Invite by email</span><span class="zh">邀请邮箱</span></label>
+        <input id="invite-email" type="email" autocomplete="email">
+        <div data-invite-turnstile class="turnstile-box" hidden></div>
+        <button id="invite" class="outline-button" type="button"><span class="en">Invite</span><span class="zh">邀请</span></button>
+        <div class="private-actions">
+          <button id="add-bot" class="outline-button" type="button"><span class="en">Add bot</span><span class="zh">添加机器人</span></button>
+          <button id="add-ai" class="outline-button" type="button"><span class="en">Add AI player</span><span class="zh">添加 AI 玩家</span></button>
+        </div>
+        <button id="start-match" class="primary-button" type="button"><span class="en">Start match</span><span class="zh">开始比赛</span></button>
+      </div>
+    </section>
+  </main>
+  <script src="/i18n.js"></script>
+  <script src="/private.js"></script>
+</body>
+</html>

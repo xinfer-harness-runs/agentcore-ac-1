@@ -13,9 +13,10 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}`,
     headless: true,
     viewport: { width: 1280, height: 720 },
+    channel: 'chromium',
   },
   webServer: {
-    command: `PORT=${PORT} TEST_MODE=1 BUILD_LABEL=e2e node dist/server/index.js`,
+    command: `PORT=${PORT} TEST_MODE=1 BUILD_LABEL=e2e EMAIL_PROVIDER=test node dist/server/index.js`,
     url: `http://127.0.0.1:${PORT}/health`,
     reuseExistingServer: false,
     timeout: 30_000,

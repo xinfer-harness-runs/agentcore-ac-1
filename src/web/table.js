@@ -53,6 +53,7 @@
   let clockEnds = {};
   let socket = null;
   let reconnectTimer = null;
+  let reconnectAttempts = 0;
 
   const $ = (id) => document.getElementById(id);
   const lang = () => (document.documentElement.lang === 'zh-CN' ? 'zh' : 'en');
@@ -493,13 +494,22 @@
     if (reconnectTimer) clearTimeout(reconnectTimer);
     const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
     socket = new WebSocket(`${protocol}://${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+    socket.addEventListener('open', () => {
+      reconnectAttempts = 0;
+    });
     socket.addEventListener('message', (event) => {
       let message;
       try { message = JSON.parse(event.data); } catch (_) { return; }
-      if (message.type === 'state') onState(message);
+      if (message.type === 'state') {
+        reconnectAttempts = 0;
+        onState(message);
+      }
     });
     socket.addEventListener('close', () => {
-      reconnectTimer = setTimeout(connect, 1000);
+      const base = Math.min(30000, 1000 * 2 ** reconnectAttempts);
+      reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+      const wait = Math.round(base * (0.5 + Math.random() * 0.5));
+      reconnectTimer = setTimeout(connect, wait);
     });
   }
 

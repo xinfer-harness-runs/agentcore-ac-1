@@ -36,11 +36,29 @@
           <span class="zh">四人两队的升级牌局。与三位机器人同桌，从2一路打到A。</span>
         </p>
         <div class="home-controls">
-          <label for="display-name"><span class="en">Display name</span><span class="zh">昵称</span></label>
-          <input id="display-name" type="text" maxlength="40" autocomplete="nickname">
-          <button id="start-table" class="primary-button" type="button">
-            <span class="en">Start a table with three bots</span><span class="zh">和三个机器人开一桌</span>
-          </button>
+          <div id="guest-controls" class="control-stack">
+            <label for="display-name"><span class="en">Display name</span><span class="zh">昵称</span></label>
+            <input id="display-name" type="text" maxlength="40" autocomplete="nickname">
+            <button id="start-table" class="primary-button" type="button">
+              <span class="en">Start a table with three bots</span><span class="zh">和三个机器人开一桌</span>
+            </button>
+            <div class="home-auth-links">
+              <a class="gold-link" href="/signin"><span class="en">Sign in</span><span class="zh">登录</span></a>
+              <a href="/signup"><span class="en">Sign up</span><span class="zh">注册</span></a>
+            </div>
+          </div>
+          <div id="user-controls" class="control-stack" hidden>
+            <p id="welcome" class="welcome"></p>
+            <button id="start-table-user" class="primary-button" type="button">
+              <span class="en">Start a table with three bots</span><span class="zh">和三个机器人开一桌</span>
+            </button>
+            <button id="create-private" class="outline-button" type="button">
+              <span class="en">Create private table</span><span class="zh">创建私人牌桌</span>
+            </button>
+            <button id="sign-out" class="text-button" type="button">
+              <span class="en">Sign out</span><span class="zh">退出登录</span>
+            </button>
+          </div>
         </div>
       </div>
       <div class="home-cards" aria-hidden="true">
@@ -50,6 +68,11 @@
       </div>
     </div>
   </main>
+  <section id="invitations-section" class="invitations" hidden>
+    <h2><span class="en">Invitations</span><span class="zh">邀请</span></h2>
+    <p id="no-invitations" class="empty-line"><span class="en">No invitations.</span><span class="zh">暂无邀请。</span></p>
+    <ul id="invitations" aria-label="Invitations"></ul>
+  </section>
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
