@@ -4,6 +4,7 @@ build/
 coverage/
 test-results/
 playwright-report/
+.pw-browsers/
 .env
 .env.*
 *.log
