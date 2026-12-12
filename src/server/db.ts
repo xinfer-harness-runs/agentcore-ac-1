@@ -70,6 +70,7 @@ interface TableRow {
   first_leader: number | null;
   private: boolean;
   creator_id: string | null;
+  timeout: { seat: number; action: string } | null;
   created_at: string | number;
 }
 
@@ -139,6 +140,7 @@ const MIGRATIONS = [
     first_leader integer,
     private boolean NOT NULL DEFAULT false,
     creator_id text,
+    timeout jsonb,
     created_at bigint NOT NULL,
     updated_at bigint NOT NULL
   )`,
@@ -155,6 +157,7 @@ const MIGRATIONS = [
     finished_at bigint
   )`,
   `CREATE INDEX IF NOT EXISTS matches_table_idx ON matches(table_id)`,
+  `ALTER TABLE tables ADD COLUMN IF NOT EXISTS timeout jsonb`,
 ];
 
 function now(): number {
@@ -190,6 +193,13 @@ export class Db {
 
   async close(): Promise<void> {
     await this.pool.end();
+  }
+
+  /** TEST_MODE helper: empty the platform so browser and integration runs start clean. */
+  async reset(): Promise<void> {
+    await this.pool.query(
+      `TRUNCATE accounts, sessions, email_codes, invitations, invitation_sends, emails, tables, matches, counters RESTART IDENTITY CASCADE`,
+    );
   }
 
   async nextCounter(name: string): Promise<number> {
@@ -456,10 +466,11 @@ export class Db {
   async createTable(record: TableRecord): Promise<void> {
     const timestamp = now();
     await this.pool.query(
-      `INSERT INTO tables(id, match_id, seats, settings, match_state, test, next_deck, first_leader, private, creator_id, created_at, updated_at)
-       VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+      `INSERT INTO tables(id, match_id, seats, settings, match_state, test, next_deck, first_leader, private, creator_id, timeout, created_at, updated_at)
+       VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
        ON CONFLICT(id) DO UPDATE SET seats = EXCLUDED.seats, settings = EXCLUDED.settings,
-         match_state = EXCLUDED.match_state, next_deck = EXCLUDED.next_deck, updated_at = EXCLUDED.updated_at`,
+         match_state = EXCLUDED.match_state, next_deck = EXCLUDED.next_deck, timeout = EXCLUDED.timeout,
+         updated_at = EXCLUDED.updated_at`,
       [
         record.id,
         record.matchId,
@@ -471,6 +482,7 @@ export class Db {
         record.firstLeader ?? null,
         record.private ?? false,
         record.creatorId ?? null,
+        record.timeout ? JSON.stringify(record.timeout) : null,
         timestamp,
       ],
     );
@@ -494,13 +506,14 @@ export class Db {
     try {
       await client.query('BEGIN');
       await client.query(
-        `UPDATE tables SET seats = $2, settings = $3, match_state = $4, next_deck = $5, updated_at = $6 WHERE id = $1`,
+        `UPDATE tables SET seats = $2, settings = $3, match_state = $4, next_deck = $5, timeout = $6, updated_at = $7 WHERE id = $1`,
         [
           record.id,
           JSON.stringify(record.seats),
           JSON.stringify(record.settings),
           JSON.stringify(record.match.toJSON()),
           record.nextDeck ? JSON.stringify(record.nextDeck) : null,
+          record.timeout ? JSON.stringify(record.timeout) : null,
           now(),
         ],
       );
@@ -580,6 +593,7 @@ export class Db {
       firstLeader: row.first_leader ?? undefined,
       private: row.private,
       creatorId: row.creator_id ?? undefined,
+      timeout: row.timeout ?? null,
     };
   }
 

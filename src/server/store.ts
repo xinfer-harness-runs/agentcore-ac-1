@@ -27,6 +27,7 @@ export interface TableRecord {
   firstLeader?: number;
   private?: boolean;
   creatorId?: string;
+  timeout?: { seat: number; action: string } | null;
 }
 
 /** All game state sits behind this interface (R14). Group 1 uses memory. */

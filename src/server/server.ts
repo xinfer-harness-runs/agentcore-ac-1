@@ -95,6 +95,8 @@ export class GameServer {
   private listening = false;
   private shuttingDown = false;
   private ownsDb = false;
+  private readonly lastPong = new Map<WebSocket, number>();
+  private readonly pingTimer: ReturnType<typeof setInterval>;
 
   constructor(options: GameServerOptions = {}) {
     this.port = options.port ?? 3000;
@@ -102,14 +104,14 @@ export class GameServer {
     this.buildLabel = options.buildLabel ?? process.env.BUILD_LABEL ?? '';
     if (options.db) {
       this.db = options.db;
-    } else if (process.env.DATABASE_URL) {
-      this.db = new Db(process.env.DATABASE_URL);
-      this.ownsDb = true;
     } else {
       this.db = null;
     }
     this.store = options.store ?? (this.db ? new PostgresStore(this.db) : new MemoryStore());
+    this.store = options.store ?? (this.db ? new PostgresStore(this.db) : new MemoryStore());
     this.mailer = createMailer(this.db ?? undefined);
+    this.pingTimer = setInterval(() => this.pingSeats(), 15_000);
+    this.pingTimer.unref?.();
     this.httpServer.on('request', (request, response) => {
       void this.handleHttp(request, response).catch(() => {
         if (!response.headersSent) json(response, 500, { error: 'server error' });
@@ -134,10 +136,55 @@ export class GameServer {
   }
 
   private async restoreTables(): Promise<void> {
-    // Implemented with durable table state; kept separate so listen stays small.
+    const records = await this.store.list();
+    for (const record of records) {
+      const table = new Table({
+        id: record.id,
+        matchId: record.matchId,
+        seats: record.seats,
+        settings: record.settings,
+        match: record.match,
+        test: record.test,
+        nextDeck: record.nextDeck,
+        isPrivate: record.private ?? false,
+        creatorId: record.creatorId ?? null,
+        timeout: record.timeout ?? null,
+        onChange: (changed) => this.persistTable(changed),
+      });
+      this.tables.set(table.id, table);
+      for (let seat = 0; seat < 4; seat++) {
+        this.tokens.set(table.seats[seat].token, { table, seat });
+      }
+      table.resume();
+    }
+  }
+
+  private pingSeats(): void {
+    const now = Date.now();
+    for (const ws of this.wss.clients) {
+      const last = this.lastPong.get(ws) ?? now;
+      if (now - last >= 60_000) {
+        this.lastPong.delete(ws);
+        ws.terminate();
+        continue;
+      }
+      try {
+        ws.ping();
+      } catch {
+        ws.terminate();
+      }
+    }
+  }
+
+  /** R46: /health answers 503 from SIGTERM until the server stops. */
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await this.close();
   }
 
   async close(): Promise<void> {
+    clearInterval(this.pingTimer);
     for (const table of this.tables.values()) table.close();
     this.tables.clear();
     this.tokens.clear();
@@ -197,6 +244,7 @@ export class GameServer {
       nextDeck: options.deck ?? null,
       isPrivate: options.isPrivate ?? false,
       creatorId: options.creatorId ?? null,
+      onChange: (changed) => this.persistTable(changed),
     });
     this.tables.set(id, table);
     await this.store.create({
@@ -215,7 +263,7 @@ export class GameServer {
       this.tokens.set(seatConfigs[seat].token, { table, seat });
     }
     if (options.autoStart) {
-      table.startFirstHand(options.deck, options.firstLeader);
+      await table.startFirstHand(options.deck, options.firstLeader);
       await this.persistTable(table);
     }
     return table;
@@ -233,6 +281,7 @@ export class GameServer {
       firstLeader: table.match.stateFor(0).turn ?? undefined,
       private: table.isPrivate,
       creatorId: table.creatorId ?? undefined,
+      timeout: table.timeout,
     };
   }
 
@@ -262,15 +311,32 @@ export class GameServer {
         return;
       }
       const { table, seat } = entry;
+      this.lastPong.set(ws, Date.now());
+      ws.on('pong', () => this.lastPong.set(ws, Date.now()));
       const transport: SeatTransport = {
         send: (data) => {
-          if (ws.readyState === WebSocket.OPEN) ws.send(data);
+          if (ws.readyState !== WebSocket.OPEN) return;
+          if (ws.bufferedAmount > 8 * 1024 * 1024) {
+            ws.terminate();
+            return;
+          }
+          try {
+            ws.send(data);
+          } catch {
+            ws.terminate();
+          }
         },
         close: (code, reason) => ws.close(code, reason),
       };
       ws.on('message', (data) => table.handleMessage(seat, data.toString()));
-      ws.on('close', () => table.detach(seat, transport));
-      ws.on('error', () => table.detach(seat, transport));
+      ws.on('close', () => {
+        this.lastPong.delete(ws);
+        table.detach(seat, transport);
+      });
+      ws.on('error', () => {
+        this.lastPong.delete(ws);
+        table.detach(seat, transport);
+      });
       table.attach(seat, transport);
     });
   }
@@ -280,7 +346,11 @@ export class GameServer {
     const path = url.pathname;
 
     if (path === '/health' && request.method === 'GET') {
-      json(response, 200, { ok: true });
+      if (this.shuttingDown) {
+        json(response, 503, { ok: false });
+      } else {
+        json(response, 200, { ok: true });
+      }
       return;
     }
 
@@ -347,6 +417,7 @@ export class GameServer {
     path: string,
   ): Promise<boolean> {
     if (!this.db) {
+      if (path === '/api/quick-table') return false;
       json(response, 503, { error: 'database not configured' });
       return true;
     }
@@ -846,12 +917,20 @@ export class GameServer {
       table.seats.map((seat) => ({ kind: seat.kind, userId: seat.userId, name: seat.name })),
       rated,
     );
-    table.startFirstHand();
+    await table.startFirstHand();
     await this.persistTable(table);
     json(response, 200, { matchId: table.matchId });
   }
 
   private async handleTest(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
+    if (path === '/test/reset' && request.method === 'POST') {
+      for (const table of this.tables.values()) table.close();
+      this.tables.clear();
+      this.tokens.clear();
+      if (this.db) await this.db.reset();
+      json(response, 200, { ok: true });
+      return;
+    }
     if (path === '/test/emails' && request.method === 'GET') {
       if (process.env.EMAIL_PROVIDER !== 'test' || !this.db) {
         notFound(response);
@@ -960,7 +1039,7 @@ export class GameServer {
             rated,
           );
         }
-        table.startNextHand();
+        await table.startNextHand();
         await this.persistTable(table);
         json(response, 200, { ok: true });
       } catch {

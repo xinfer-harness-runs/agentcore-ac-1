@@ -1,11 +1,13 @@
 import { countCards, createDeck, parseCard, rankValue, shuffle } from '../rules/cards.js';
-import type { CardCode } from '../rules/cards.js';
+import type { CardCode, Rank } from '../rules/cards.js';
 import { allowedReturn, allowedTribute, chooseFollow, chooseLead } from '../rules/legal.js';
 import { Match } from '../rules/match.js';
 import type { SeatState } from '../rules/match.js';
 import type { Combination } from '../rules/combinations.js';
 import { recognize } from '../rules/combinations.js';
 import type { SeatConfig, TableSettings } from './store.js';
+import { createModel } from './ai.js';
+import type { AiAnswer, AiRequest } from './ai.js';
 
 export interface SeatTransport {
   send(data: string): void;
@@ -41,6 +43,7 @@ export class Table {
   readonly isPrivate: boolean;
   readonly creatorId: string | null;
   nextDeck: CardCode[] | null;
+  private readonly onChange?: (table: Table) => Promise<void>;
 
   timeout: TimeoutInfo | null = null;
   private connections = new Map<number, SeatTransport>();
@@ -49,6 +52,7 @@ export class Table {
   private autoDealTimer: ReturnType<typeof setTimeout> | null = null;
   private botTimers = new Map<number, ReturnType<typeof setTimeout>>();
   private closed = false;
+  private actionQueue: Promise<void> = Promise.resolve();
 
   constructor(options: {
     id: string;
@@ -60,6 +64,8 @@ export class Table {
     nextDeck?: CardCode[] | null;
     isPrivate?: boolean;
     creatorId?: string | null;
+    timeout?: { seat: number; action: string } | null;
+    onChange?: (table: Table) => Promise<void>;
   }) {
     this.id = options.id;
     this.matchId = options.matchId;
@@ -70,6 +76,8 @@ export class Table {
     this.isPrivate = options.isPrivate ?? false;
     this.creatorId = options.creatorId ?? null;
     this.nextDeck = options.nextDeck ?? null;
+    this.timeout = (options.timeout as TimeoutInfo | null) ?? null;
+    this.onChange = options.onChange;
     for (let seat = 0; seat < 4; seat++) {
       if (this.seats[seat].kind === 'bot' || this.seats[seat].kind === 'model') this.attachBot(seat);
     }
@@ -79,27 +87,60 @@ export class Table {
     return this.seats.map((seat) => seat.name);
   }
 
-  startFirstHand(deck?: CardCode[], firstLeader?: number): void {
-    this.match.startHand(deck, firstLeader);
-    this.timeout = null;
-    this.deadlines.clear();
-    this.syncClock();
-    this.broadcast();
-    this.maybeScheduleAutoDeal();
+  private enqueue(action: () => void | Promise<void>): Promise<void> {
+    const run = this.actionQueue.then(action, action);
+    this.actionQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
-  startNextHand(): void {
-    if (this.match.phase !== 'handOver' && this.match.phase !== 'waiting') {
-      throw new Error('the next hand cannot be dealt now');
+  private async commit(): Promise<void> {
+    try {
+      if (this.onChange) await this.onChange(this);
+    } finally {
+      this.broadcast();
     }
-    const deck = this.nextDeck ?? shuffle(createDeck());
-    this.nextDeck = null;
-    this.match.startHand(deck);
-    this.timeout = null;
+  }
+
+  startFirstHand(deck?: CardCode[], firstLeader?: number): Promise<void> {
+    return this.enqueue(async () => {
+      this.match.startHand(deck, firstLeader);
+      this.timeout = null;
+      this.deadlines.clear();
+      this.syncClock();
+      await this.commit();
+      this.maybeScheduleAutoDeal();
+    });
+  }
+
+  startNextHand(): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.match.phase !== 'handOver' && this.match.phase !== 'waiting') {
+        throw new Error('the next hand cannot be dealt now');
+      }
+      const deck = this.nextDeck ?? shuffle(createDeck());
+      this.nextDeck = null;
+      this.match.startHand(deck);
+      this.timeout = null;
+      this.deadlines.clear();
+      this.syncClock();
+      await this.commit();
+      this.maybeScheduleAutoDeal();
+    });
+  }
+
+  /** A restored table gets a full turn and resumes clocks and automatic deals. */
+  resume(): void {
+    // R46: the seat whose turn it is gets a full turn after a restart. A
+    // leader that had been left waiting gets one too; other timeout notices
+    // remain until the next accepted seat message.
+    if (this.timeout?.action === 'wait') this.timeout = null;
     this.deadlines.clear();
     this.syncClock();
-    this.broadcast();
     this.maybeScheduleAutoDeal();
+    this.broadcast();
   }
 
   attach(seat: number, transport: SeatTransport): void {
@@ -158,6 +199,10 @@ export class Table {
 
   private actBot(seat: number): void {
     if (this.closed) return;
+    if (this.seats[seat].kind === 'model') {
+      void this.actModel(seat);
+      return;
+    }
     const state = this.stateFor(seat);
     if (state.phase === 'play' && state.turn === seat) {
       if (!state.trick?.top) {
@@ -193,6 +238,68 @@ export class Table {
         }
         this.handleMessage(seat, JSON.stringify({ type: 'returnTribute', card: chosen }));
       }
+    }
+  }
+
+  private needsAction(seat: number, state: TableStateMessage): boolean {
+    return (
+      (state.phase === 'play' && state.turn === seat) ||
+      ((state.phase === 'tribute' || state.phase === 'returnTribute') && state.pending.includes(seat))
+    );
+  }
+
+  private async actModel(seat: number): Promise<void> {
+    const state = this.stateFor(seat);
+    if (!this.needsAction(seat, state)) return;
+    const request: AiRequest = {
+      seat,
+      phase: state.phase as AiRequest['phase'],
+      hand: state.hand,
+      handLevel: state.handLevel!,
+      trick: state.trick,
+      topInfo: state.topInfo,
+      pending: state.pending,
+    };
+    let answer: AiAnswer | null = null;
+    try {
+      answer = await createModel(this.settings.aiModel).answer(request);
+    } catch {
+      answer = null;
+    }
+    await this.enqueue(async () => {
+      if (this.closed) return;
+      const current = this.stateFor(seat);
+      if (!this.needsAction(seat, current)) return;
+      const deadline = this.deadlines.get(seat);
+      const late = deadline !== undefined && deadline <= Date.now();
+      if (late || !answer || !this.isLegalAnswer(seat, answer)) {
+        if (this.handleTimeout(seat)) {
+          this.syncClock();
+          await this.commit();
+          this.maybeScheduleAutoDeal();
+        }
+        return;
+      }
+      await this.processMessage(seat, JSON.stringify(answer));
+    });
+  }
+
+  private isLegalAnswer(seat: number, answer: AiAnswer): boolean {
+    const clone = Match.fromJSON(this.match.toJSON());
+    try {
+      if (answer.type === 'play') {
+        if (answer.cards.length === 0) return false;
+        clone.playCards(seat, answer.cards);
+      } else if (answer.type === 'pass') {
+        clone.pass(seat);
+      } else if (answer.type === 'tribute') {
+        clone.giveTribute(seat, answer.card);
+      } else if (answer.type === 'returnTribute') {
+        clone.returnTribute(seat, answer.card);
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -236,6 +343,12 @@ export class Table {
   }
 
   handleMessage(seat: number, raw: string): void {
+    void this.enqueue(async () => {
+      await this.processMessage(seat, raw);
+    });
+  }
+
+  private async processMessage(seat: number, raw: string): Promise<void> {
     let message: unknown;
     try {
       message = JSON.parse(raw);
@@ -326,7 +439,7 @@ export class Table {
 
     this.timeout = null;
     this.syncClock();
-    this.broadcast();
+    await this.commit();
     this.maybeScheduleAutoDeal();
   }
 
@@ -384,31 +497,50 @@ export class Table {
   }
 
   private tick(): void {
-    this.timer = null;
-    const now = Date.now();
-    const expired = [...this.deadlines.entries()].filter(([, deadline]) => deadline <= now).map(([seat]) => seat);
-    for (const seat of expired) {
-      if (!this.expectedPending().includes(seat)) continue;
-      if (this.timeout?.action === 'wait' && this.timeout.seat === seat) continue;
-      const deadline = this.deadlines.get(seat);
-      if (deadline !== undefined && deadline > Date.now()) continue;
-      this.handleTimeout(seat);
-    }
-    this.syncClock();
-    this.broadcast();
+    void this.enqueue(async () => {
+      this.timer = null;
+      const now = Date.now();
+      const expired = [...this.deadlines.entries()].filter(([, deadline]) => deadline <= now).map(([seat]) => seat);
+      let acted = false;
+      for (const seat of expired) {
+        if (!this.expectedPending().includes(seat)) continue;
+        if (this.timeout?.action === 'wait' && this.timeout.seat === seat) continue;
+        const deadline = this.deadlines.get(seat);
+        if (deadline !== undefined && deadline > Date.now()) continue;
+        if (this.handleTimeout(seat)) acted = true;
+      }
+      this.syncClock();
+      if (acted) {
+        await this.commit();
+        this.maybeScheduleAutoDeal();
+      } else {
+        this.broadcast();
+      }
+    });
   }
 
-  private handleTimeout(seat: number): void {
+  private handleTimeout(seat: number): boolean {
     if (this.match.phase === 'play' && this.match.turn === seat) {
       if (!this.match.trick?.top) {
-        this.timeout = { seat, action: 'wait' };
-        this.deadlines.delete(seat);
+        if (this.seats[seat].kind === 'model') {
+          // R42: an AI player never leaves the table waiting on its lead.
+          const card = this.lowestSingle(this.match.hands[seat], this.match.handLevel!);
+          try {
+            this.match.playCards(seat, [card]);
+            this.timeout = { seat, action: 'wait' };
+          } catch {
+            return false;
+          }
+        } else {
+          this.timeout = { seat, action: 'wait' };
+          this.deadlines.delete(seat);
+        }
       } else {
         try {
           this.match.pass(seat);
           this.timeout = { seat, action: 'pass' };
         } catch {
-          return;
+          return false;
         }
       }
     } else if (this.match.phase === 'tribute' && this.match.pending.includes(seat)) {
@@ -416,21 +548,33 @@ export class Table {
         this.match.autoTribute(seat);
         this.timeout = { seat, action: 'tribute' };
       } catch {
-        return;
+        return false;
       }
     } else if (this.match.phase === 'returnTribute' && this.match.pending.includes(seat)) {
       try {
         this.match.autoReturn(seat);
         this.timeout = { seat, action: 'returnTribute' };
       } catch {
-        return;
+        return false;
       }
     } else {
-      return;
+      return false;
     }
-    this.syncClock();
-    this.broadcast();
-    this.maybeScheduleAutoDeal();
+    return true;
+  }
+
+  private lowestSingle(hand: CardCode[], level: Rank): CardCode {
+    let chosen = hand[0];
+    let best = Infinity;
+    for (const card of hand) {
+      const rank = card === 'SJ' || card === 'BJ' ? card : (card.slice(0, -1) as Rank);
+      const value = rankValue(rank, level);
+      if (value < best) {
+        best = value;
+        chosen = card;
+      }
+    }
+    return chosen;
   }
 
   private maybeScheduleAutoDeal(): void {
@@ -438,11 +582,7 @@ export class Table {
     this.autoDealTimer = setTimeout(() => {
       this.autoDealTimer = null;
       if (this.closed || this.match.phase !== 'handOver') return;
-      try {
-        this.startNextHand();
-      } catch {
-        // ignore
-      }
+      this.startNextHand().catch(() => undefined);
     }, 5000);
   }
 
