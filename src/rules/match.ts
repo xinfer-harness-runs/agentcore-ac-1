@@ -56,6 +56,32 @@ export interface SeatState {
   topInfo: Combination | null;
 }
 
+/** Everything a match needs to continue after a restart (R14, R46). */
+export interface MatchSnapshot {
+  levels: [Rank, Rank];
+  levelTeam: Team;
+  firstLeader?: number;
+  handLevel: Rank | null;
+  phase: Phase;
+  hands: CardCode[][];
+  finished: number[];
+  winner: Team | null;
+  lastFinished: number[] | null;
+  tribute: TributeInfo | null;
+  trick: Trick | null;
+  lastPlays: LastPlay[];
+  pending: number[];
+  turn: number | null;
+  handNumber: number;
+  nextHandLevel: Rank | null;
+  firstPlayDone: boolean;
+  topCombo: Combination | null;
+  passedSincePlay: number[];
+  tributeSubmissions: [number, CardCode][];
+  returnTargets: [number, number][];
+  tributeLeader: number | null;
+}
+
 const LEVEL_ORDER: Rank[] = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 
 export class RuleError extends Error {
@@ -436,6 +462,89 @@ export class Match {
     } else {
       this.phase = 'handOver';
     }
+  }
+
+  toJSON(): MatchSnapshot {
+    return {
+      levels: [...this.levels],
+      levelTeam: this.levelTeam,
+      firstLeader: this.config.firstLeader,
+      handLevel: this.handLevel,
+      phase: this.phase,
+      hands: this.hands.map((hand) => [...hand]),
+      finished: [...this.finished],
+      winner: this.winner,
+      lastFinished: this.lastFinished ? [...this.lastFinished] : null,
+      tribute: this.tribute
+        ? {
+            givers: [...this.tribute.givers],
+            refused: this.tribute.refused,
+            exchanges: this.tribute.exchanges.map((exchange) => ({ ...exchange })),
+          }
+        : null,
+      trick: this.trick
+        ? {
+            leader: this.trick.leader,
+            top: this.trick.top ? { seat: this.trick.top.seat, cards: [...this.trick.top.cards] } : null,
+          }
+        : null,
+      lastPlays: this.lastPlays.map((play) =>
+        play && play !== 'pass' ? { cards: [...play.cards] } : play,
+      ),
+      pending: [...this.pending],
+      turn: this.turn,
+      handNumber: this.handNumber,
+      nextHandLevel: this.nextHandLevel,
+      firstPlayDone: this.firstPlayDone,
+      topCombo: this.topCombo ? { ...this.topCombo, cards: [...this.topCombo.cards] } : null,
+      passedSincePlay: [...this.passedSincePlay],
+      tributeSubmissions: [...this.tributeSubmissions.entries()],
+      returnTargets: [...this.returnTargets.entries()],
+      tributeLeader: this.tributeLeader,
+    };
+  }
+
+  static fromJSON(snapshot: MatchSnapshot): Match {
+    const match = new Match({
+      levels: [snapshot.levels[0], snapshot.levels[1]],
+      levelTeam: snapshot.levelTeam,
+      firstLeader: snapshot.firstLeader,
+    });
+    match.handLevel = snapshot.handLevel;
+    match.phase = snapshot.phase;
+    match.hands = snapshot.hands.map((hand) => [...hand]);
+    match.finished = [...snapshot.finished];
+    match.winner = snapshot.winner;
+    match.lastFinished = snapshot.lastFinished ? [...snapshot.lastFinished] : null;
+    match.tribute = snapshot.tribute
+      ? {
+          givers: [...snapshot.tribute.givers],
+          refused: snapshot.tribute.refused,
+          exchanges: snapshot.tribute.exchanges.map((exchange) => ({ ...exchange })),
+        }
+      : null;
+    match.trick = snapshot.trick
+      ? {
+          leader: snapshot.trick.leader,
+          top: snapshot.trick.top ? { seat: snapshot.trick.top.seat, cards: [...snapshot.trick.top.cards] } : null,
+        }
+      : null;
+    match.lastPlays = snapshot.lastPlays.map((play) =>
+      play && play !== 'pass' ? { cards: [...play.cards] } : play,
+    );
+    match.pending = [...snapshot.pending];
+    match.turn = snapshot.turn;
+    match.handNumber = snapshot.handNumber;
+    match.nextHandLevel = snapshot.nextHandLevel;
+    match.firstPlayDone = snapshot.firstPlayDone;
+    match.topCombo = snapshot.topCombo
+      ? { ...snapshot.topCombo, cards: [...snapshot.topCombo.cards] }
+      : null;
+    match.passedSincePlay = new Set(snapshot.passedSincePlay);
+    match.tributeSubmissions = new Map(snapshot.tributeSubmissions);
+    match.returnTargets = new Map(snapshot.returnTargets);
+    match.tributeLeader = snapshot.tributeLeader;
+    return match;
   }
 
   stateFor(seat: number): SeatState {
